@@ -1,0 +1,200 @@
+Project university_grades {
+  database_type: "MongoDB"
+  Note: '''
+  База данных MongoDB для учёта оценок студентов университета.
+  Связи реализуются через ObjectId. В MongoDB это не физические foreign key,
+  а логические ссылки между документами.
+  '''
+}
+
+Enum student_status {
+  active
+  academic_leave
+  expelled
+  graduated
+}
+
+Enum degree_type {
+  bachelor
+  master
+  specialist
+}
+
+Enum control_type {
+  exam
+  credit
+  course_project
+}
+
+Enum grade_status {
+  passed
+  failed
+  not_attested
+  absent
+}
+
+Table students {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  studentNumber varchar [not null, note: "Номер зачётной книжки"]
+  lastName varchar [not null]
+  firstName varchar [not null]
+  middleName varchar
+  email varchar [not null]
+  groupId ObjectId [not null]
+  enrollmentYear int [not null]
+  status student_status [not null]
+
+  Note: '''
+  Коллекция students хранит студентов.
+  В MongoDB ФИО хранится вложенным объектом fullName:
+  fullName.lastName, fullName.firstName, fullName.middleName.
+  '''
+
+  Indexes {
+    (studentNumber) [unique, name: "idx_students_studentNumber_unique"]
+    (email) [unique, name: "idx_students_email_unique"]
+    (groupId, lastName, firstName) [name: "idx_students_group_fullName"]
+    (lastName, firstName, email) [name: "idx_students_text_search"]
+  }
+}
+
+Table groups {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  code varchar [not null, note: "Код группы, например ИСТ-213"]
+  faculty varchar [not null]
+  program varchar [not null]
+  course int [not null]
+  degree degree_type [not null]
+  curatorTeacherId ObjectId
+
+  Note: "Коллекция groups хранит учебные группы."
+
+  Indexes {
+    (code) [unique, name: "idx_groups_code_unique"]
+    (faculty, program, course) [name: "idx_groups_faculty_program_course"]
+  }
+}
+
+Table teachers {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  personnelNumber varchar [not null, note: "Табельный номер"]
+  lastName varchar [not null]
+  firstName varchar [not null]
+  middleName varchar
+  email varchar [not null]
+  department varchar [not null]
+  position varchar [not null]
+
+  Note: '''
+  Коллекция teachers хранит преподавателей.
+  В MongoDB ФИО хранится вложенным объектом fullName.
+  '''
+
+  Indexes {
+    (personnelNumber) [unique, name: "idx_teachers_personnelNumber_unique"]
+    (email) [unique, name: "idx_teachers_email_unique"]
+    (department) [name: "idx_teachers_department"]
+  }
+}
+
+Table courses {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  code varchar [not null, note: "Код дисциплины"]
+  title varchar [not null]
+  department varchar [not null]
+  credits int [not null]
+  attestation control_type [not null]
+
+  Note: "Коллекция courses хранит справочник дисциплин."
+
+  Indexes {
+    (code) [unique, name: "idx_courses_code_unique"]
+    (title, department) [name: "idx_courses_text_search"]
+  }
+}
+
+Table semesters {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  academicYear varchar [not null, note: "Например 2025/2026"]
+  term int [not null, note: "1 или 2"]
+  dateFrom datetime [not null]
+  dateTo datetime [not null]
+
+  Note: "Коллекция semesters хранит учебные периоды."
+
+  Indexes {
+    (academicYear, term) [unique, name: "idx_semesters_year_term_unique"]
+  }
+}
+
+Table courseOfferings {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  courseId ObjectId [not null]
+  teacherId ObjectId [not null]
+  groupId ObjectId [not null]
+  semesterId ObjectId [not null]
+  controlType control_type [not null]
+  maxScore int [not null]
+  createdAt datetime
+
+  Note: '''
+  Коллекция courseOfferings связывает дисциплину, преподавателя,
+  группу и семестр. Нужна, потому что одна дисциплина может идти
+  у разных групп, преподавателей и в разные семестры.
+  '''
+
+  Indexes {
+    (groupId, semesterId, courseId) [unique, name: "idx_offerings_group_semester_course_unique"]
+    (teacherId, semesterId) [name: "idx_offerings_teacher_semester"]
+    (courseId, semesterId) [name: "idx_offerings_course_semester"]
+  }
+}
+
+Table grades {
+  _id ObjectId [pk, note: "MongoDB ObjectId"]
+  studentId ObjectId [not null]
+  offeringId ObjectId [not null]
+  courseId ObjectId [not null, note: "Денормализованная ссылка для быстрых запросов"]
+  teacherId ObjectId [not null, note: "Денормализованная ссылка для быстрых запросов"]
+  groupId ObjectId [not null, note: "Денормализованная ссылка для быстрых запросов"]
+  semesterId ObjectId [not null, note: "Денормализованная ссылка для быстрых запросов"]
+  attempt int [not null, note: "Номер попытки сдачи"]
+  score decimal [not null, note: "Балл от 0 до 100"]
+  grade5 int [not null, note: "Оценка по пятибалльной шкале"]
+  status grade_status [not null]
+  assessedAt datetime [not null]
+  comment text
+
+  Note: '''
+  Главная коллекция для хранения оценок.
+  Данные courseId, teacherId, groupId и semesterId продублированы,
+  чтобы быстрее строить отчёты по группе, преподавателю, дисциплине
+  и семестру без лишних lookup-запросов.
+  '''
+
+  Indexes {
+    (studentId, offeringId, attempt) [unique, name: "idx_grades_student_offering_attempt_unique"]
+    (studentId, semesterId) [name: "idx_grades_student_semester"]
+    (groupId, semesterId, courseId) [name: "idx_grades_group_semester_course"]
+    (teacherId, assessedAt) [name: "idx_grades_teacher_assessedAt"]
+    (offeringId, grade5) [name: "idx_grades_offering_grade5"]
+    (status, grade5) [name: "idx_grades_status_grade5"]
+    (groupId, semesterId, status) [name: "idx_grades_group_semester_status_partial"]
+  }
+}
+
+Ref: students.groupId > groups._id
+
+Ref: groups.curatorTeacherId > teachers._id
+
+Ref: courseOfferings.courseId > courses._id
+Ref: courseOfferings.teacherId > teachers._id
+Ref: courseOfferings.groupId > groups._id
+Ref: courseOfferings.semesterId > semesters._id
+
+Ref: grades.studentId > students._id
+Ref: grades.offeringId > courseOfferings._id
+Ref: grades.courseId > courses._id
+Ref: grades.teacherId > teachers._id
+Ref: grades.groupId > groups._id
+Ref: grades.semesterId > semesters._id
